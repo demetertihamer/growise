@@ -35,6 +35,8 @@ const hu: Record<string, string> = {
   'Choose the language used throughout Growise.': 'Válaszd ki a Growise teljes felületének nyelvét.',
   'English': 'Angol',
   'Hungarian': 'Magyar',
+  'Romanian': 'Román',
+  'Coming soon': 'Hamarosan',
   'Saved on this device': 'Szinkronizálva',
   'Done': 'Kész',
   'Open': 'Megnyitás',

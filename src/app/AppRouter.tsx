@@ -45,7 +45,7 @@ export const AppRouter = () => {
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const applyTheme = () => {
-      const preference = user?.preferences.theme ?? 'system';
+      const preference = user?.preferences.theme ?? 'dark';
       const isDark = preference === 'dark' || (preference === 'system' && media.matches);
       document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
       document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';

@@ -20,26 +20,85 @@
 }
 
 .auth-language-switch {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
+  position: relative;
+  display: block;
   margin: 0 0 18px;
 }
 
-.auth-language-switch button {
-  padding: 6px 10px;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.language-menu-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px 0 14px;
   border: 1px solid #d9e2ec;
-  border-radius: 999px;
+  border-radius: 10px;
+  color: #52606d;
+  background: #f8faf7;
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.language-menu-trigger:hover,
+.language-menu-trigger:focus-visible {
+  border-color: #8bad92;
+  box-shadow: 0 0 0 3px rgb(139 173 146 / 18%);
+}
+
+.language-menu {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 7px);
+  right: 0;
+  left: 0;
+  display: grid;
+  gap: 3px;
+  padding: 5px;
+  border: 1px solid #d9e2ec;
+  border-radius: 12px;
+  background: #f8faf7;
+  box-shadow: 0 12px 28px rgb(33 54 50 / 14%);
+}
+
+.language-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
   color: #52606d;
   background: transparent;
   cursor: pointer;
   font-size: 12px;
+  text-align: left;
 }
 
-.auth-language-switch button.is-active {
-  border-color: #486581;
-  color: #fff;
-  background: #486581;
+.language-menu button:hover,
+.language-menu button.is-selected {
+  color: #244b35;
+  background: #e8f0e9;
+}
+
+.language-menu button.is-disabled {
+  color: #9aa59f;
+  cursor: not-allowed;
 }
 
 .system-theme-badge {
@@ -4085,4 +4144,81 @@ html[data-theme="dark"] .settings-overlay {
   .module-page > h1 {
     font-size: 30px;
   }
+}
+
+/* Final theme tokens. Keep these after legacy overrides so every screen uses them. */
+:root {
+  --page-background: #eef1ee;
+  --paper: #f8faf8;
+  background: var(--page-background);
+}
+
+body,
+.app-shell,
+.auth-screen,
+.onboarding-screen {
+  background: var(--page-background);
+}
+
+html[data-theme="dark"] {
+  --page-background: #0a0a0b;
+  --paper: #111113;
+  --line: #27272a;
+  color: #f4f4f5;
+  background: #0a0a0b;
+}
+
+html[data-theme="dark"] body,
+html[data-theme="dark"] .app-shell,
+html[data-theme="dark"] .auth-screen,
+html[data-theme="dark"] .onboarding-screen {
+  color: #f4f4f5;
+  background: #0a0a0b;
+}
+
+html[data-theme="dark"] .dashboard-card,
+html[data-theme="dark"] .module-form,
+html[data-theme="dark"] .module-list,
+html[data-theme="dark"] .module-row,
+html[data-theme="dark"] .module-plan,
+html[data-theme="dark"] .module-history-button,
+html[data-theme="dark"] .settings-dialog,
+html[data-theme="dark"] .settings-module,
+html[data-theme="dark"] .module-choice,
+html[data-theme="dark"] .auth-card {
+  background: #111113;
+}
+
+html[data-theme="dark"] .module-field input,
+html[data-theme="dark"] .module-field select,
+html[data-theme="dark"] .module-field textarea,
+html[data-theme="dark"] .input-wrap,
+html[data-theme="dark"] .theme-options,
+html[data-theme="dark"] .language-menu {
+  background: #0a0a0b;
+}
+
+html[data-theme="dark"] .language-menu-trigger {
+  border-color: #303035;
+  color: #f4f4f5;
+  background: #111113;
+}
+
+html[data-theme="dark"] .language-menu {
+  border-color: #303035;
+  box-shadow: 0 14px 32px rgb(0 0 0 / 45%);
+}
+
+html[data-theme="dark"] .language-menu button {
+  color: #d4d4d8;
+}
+
+html[data-theme="dark"] .language-menu button:hover,
+html[data-theme="dark"] .language-menu button.is-selected {
+  color: #fff;
+  background: #1d1d21;
+}
+
+html[data-theme="dark"] .language-menu button.is-disabled {
+  color: #71717a;
 }

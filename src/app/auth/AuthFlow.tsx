@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { ArrowRight, CircleCheck, CircleX, Leaf, LockKeyhole, Mail, UserRound } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowRight, ChevronDown, CircleCheck, CircleX, Leaf, LockKeyhole, Mail, UserRound } from 'lucide-react';
 import { useUserStore } from '@/infrastructure/auth/useUserStore';
 import { createLocalAccount, verifyLocalAccount } from '@/infrastructure/auth/localAuth';
 import { isSupabaseConfigured } from '@/infrastructure/supabase/config';
@@ -18,8 +18,30 @@ export const AuthFlow = () => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [selectedLanguage, setSelectedLanguage] = useState<Language>('en');
+  const [isLanguageMenuOpen, setIsLanguageMenuOpen] = useState(false);
+  const languageMenuRef = useRef<HTMLDivElement>(null);
   const language = (user?.preferences.language ?? selectedLanguage) as Language;
   const t = (text: string) => translate(language, text);
+
+  useEffect(() => {
+    if (!isLanguageMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !languageMenuRef.current?.contains(event.target)) {
+        setIsLanguageMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsLanguageMenuOpen(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isLanguageMenuOpen]);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -79,7 +101,7 @@ export const AuthFlow = () => {
               userId: result.data.user.id,
               enabledModules: [],
               onboardingCompleted: false,
-              theme: 'system',
+              theme: 'dark',
               language: selectedLanguage,
               createdAt: now,
               updatedAt: now,
@@ -113,7 +135,7 @@ export const AuthFlow = () => {
             userId: id,
             enabledModules: [],
             onboardingCompleted: false,
-            theme: 'system',
+            theme: 'dark',
             language: selectedLanguage,
             createdAt: now,
             updatedAt: now,
@@ -138,9 +160,43 @@ export const AuthFlow = () => {
         <div className="brand-mark"><Leaf size={19} /></div>
         <p className="eyebrow">{t('A calmer space to grow')}</p>
         <h1>{t(isLogin ? 'Welcome back' : 'Make room for what matters.')}</h1>
-        <div className="auth-language-switch" role="group" aria-label={t('Language')}>
-          <button type="button" className={selectedLanguage === 'en' ? 'is-active' : ''} onClick={() => setSelectedLanguage('en')}>{t('English')}</button>
-          <button type="button" className={selectedLanguage === 'hu' ? 'is-active' : ''} onClick={() => setSelectedLanguage('hu')}>{t('Hungarian')}</button>
+        <div className="auth-language-switch" ref={languageMenuRef}>
+          <span className="sr-only">{t('Language')}</span>
+          <button
+            className="language-menu-trigger"
+            type="button"
+            aria-haspopup="listbox"
+            aria-expanded={isLanguageMenuOpen}
+            onClick={() => setIsLanguageMenuOpen((open) => !open)}
+          >
+            <span>{selectedLanguage === 'hu' ? t('Hungarian') : t('English')}</span>
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+          {isLanguageMenuOpen && (
+            <div className="language-menu" role="listbox" aria-label={t('Language')}>
+              {[
+                { value: 'en' as const, label: t('English') },
+                { value: 'hu' as const, label: t('Hungarian') },
+              ].map((option) => (
+                <button
+                  key={option.value}
+                  className={selectedLanguage === option.value ? 'is-selected' : ''}
+                  type="button"
+                  role="option"
+                  aria-selected={selectedLanguage === option.value}
+                  onClick={() => {
+                    setSelectedLanguage(option.value);
+                    setIsLanguageMenuOpen(false);
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+              <button className="is-disabled" type="button" role="option" aria-disabled="true" disabled>
+                {t('Romanian')} <span>({t('Coming soon')})</span>
+              </button>
+            </div>
+          )}
         </div>
         <p className="auth-intro">
           {isLogin
