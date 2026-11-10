@@ -2698,7 +2698,7 @@ html[data-theme="dark"] .habit-check.is-checked {
 
 .modules-carousel.is-open .carousel-trigger {
   background: #314d39;
-  transform: translateX(-50%) rotate(90deg);
+  transform: translateX(-50%);
 }
 
 @media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
@@ -2765,6 +2765,12 @@ html[data-theme="dark"] .modules-carousel.is-desktop .carousel-item:focus-visibl
 @media (max-width: 640px) {
   .modules-carousel {
     bottom: 18px;
+  }
+
+  .modules-carousel.is-open .carousel-trigger,
+  .modules-carousel.is-open .carousel-trigger:hover,
+  .modules-carousel.is-open .carousel-trigger:focus-visible {
+    transform: translateX(-50%);
   }
 
   .carousel-item {

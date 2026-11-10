@@ -49,6 +49,15 @@ const dateTimeInputValue = (date: Date) => {
 
 const newId = () => crypto.randomUUID();
 const MAX_HABIT_TIMES_PER_WEEK = 6;
+const HABIT_REPEAT_DAY_OPTIONS = [
+  ['Monday', 1],
+  ['Tuesday', 2],
+  ['Wednesday', 3],
+  ['Thursday', 4],
+  ['Friday', 5],
+  ['Saturday', 6],
+  ['Sunday', 0],
+] as const;
 
 const getWeekStart = (date: Date, weekStartsOn: number) => {
   const result = new Date(date);
@@ -512,7 +521,8 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
           setHabitRepeat(option);
           setHabitRepeatDay(null);
         } else {
-          setHabitRepeatDay(option - (MAX_HABIT_TIMES_PER_WEEK + 1));
+          const dayOption = HABIT_REPEAT_DAY_OPTIONS[option - (MAX_HABIT_TIMES_PER_WEEK + 1)];
+          if (dayOption) setHabitRepeatDay(dayOption[1]);
         }
       };
       const selectHabitRepeat = (value: number) => {
@@ -548,10 +558,13 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
       };
       const selectedRepeatOption = habitRepeatDay === null
         ? habitRepeat
-        : MAX_HABIT_TIMES_PER_WEEK + 1 + habitRepeatDay;
+        : MAX_HABIT_TIMES_PER_WEEK + 1 + HABIT_REPEAT_DAY_OPTIONS.findIndex(([, day]) => day === habitRepeatDay);
       const selectHabitRepeatOption = (option: number) => {
         if (option <= MAX_HABIT_TIMES_PER_WEEK) selectHabitRepeat(option);
-        else selectHabitRepeatDay(option - (MAX_HABIT_TIMES_PER_WEEK + 1));
+        else {
+          const dayOption = HABIT_REPEAT_DAY_OPTIONS[option - (MAX_HABIT_TIMES_PER_WEEK + 1)];
+          if (dayOption) selectHabitRepeatDay(dayOption[1]);
+        }
       };
       const handleHabitRepeatWheel = (event: WheelEvent<HTMLDivElement>) => {
         event.preventDefault();
@@ -568,7 +581,10 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
           Math.min(MAX_HABIT_TIMES_PER_WEEK + 7, selectedOption + (event.deltaY > 0 ? 1 : -1)),
         );
         if (nextOption <= MAX_HABIT_TIMES_PER_WEEK) selectHabitRepeat(nextOption);
-        else selectHabitRepeatDay(nextOption - (MAX_HABIT_TIMES_PER_WEEK + 1));
+        else {
+          const dayOption = HABIT_REPEAT_DAY_OPTIONS[nextOption - (MAX_HABIT_TIMES_PER_WEEK + 1)];
+          if (dayOption) selectHabitRepeatDay(dayOption[1]);
+        }
       };
       return (
         <div className="module-tools">
@@ -609,17 +625,9 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
                         {option === 0 ? t('Daily') : option === 1 ? t('Weekly') : t(`${option} times a week`)}
                       </button>
                     ))}
-                    {[
-                      ['Monday', 1],
-                      ['Tuesday', 2],
-                      ['Wednesday', 3],
-                      ['Thursday', 4],
-                      ['Friday', 5],
-                      ['Saturday', 6],
-                      ['Sunday', 0],
-                    ].map(([day, dayIndex]) => (
+                    {HABIT_REPEAT_DAY_OPTIONS.map(([day, dayIndex], dayOptionIndex) => (
                       <button
-                        className={`repeat-option ${habitRepeatDay === dayIndex ? 'is-selected' : ''} ${habitRepeatDay !== null && Math.abs(habitRepeatDay - Number(dayIndex)) === 1 ? 'is-neighbor' : ''}`}
+                        className={`repeat-option ${habitRepeatDay === dayIndex ? 'is-selected' : ''} ${habitRepeatDay !== null && Math.abs(HABIT_REPEAT_DAY_OPTIONS.findIndex(([, value]) => value === habitRepeatDay) - dayOptionIndex) === 1 ? 'is-neighbor' : ''}`}
                         type="button"
                         aria-pressed={habitRepeatDay === dayIndex}
                         data-repeat-option={`day-${dayIndex}`}

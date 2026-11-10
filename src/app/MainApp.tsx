@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   BookHeart,
   CalendarDays,
   ChartNoAxesColumnIncreasing,
@@ -439,7 +440,9 @@ export const MainApp = () => {
           }}
           onClick={() => setIsMenuOpen((open) => !open)}
         >
-          {isMenuOpen ? <ChevronLeft size={22} /> : <ChevronRight size={22} />}
+          {isDesktopLauncher
+            ? (isMenuOpen ? <ChevronLeft size={22} /> : <ChevronRight size={22} />)
+            : <ChevronUp size={22} />}
         </button>
       </nav>
       {isMenuOpen && (
