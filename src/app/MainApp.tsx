@@ -17,8 +17,11 @@ import {
   ListTodo,
   LockKeyhole,
   LogOut,
+  Monitor,
+  Moon,
   NotebookPen,
   Settings2,
+  Sun,
   Timer,
   Target,
   Wallet,
@@ -27,7 +30,7 @@ import {
 } from 'lucide-react';
 import { useUserStore } from '@/infrastructure/auth/useUserStore';
 import { MODULE_REGISTRY } from '@/shared/domain/moduleRegistry';
-import type { ModuleKey } from '@/shared/types';
+import type { ModuleKey, User } from '@/shared/types';
 import { moduleDescription, moduleName, translate, type Language } from '@/shared/i18n';
 import { ModuleWorkspace } from './ModuleWorkspace';
 import type { CSSProperties, DragEvent, TouchEvent } from 'react';
@@ -60,7 +63,7 @@ export const MainApp = () => {
   const language = (user?.preferences.language ?? 'en') as Language;
   const t = (text: string) => translate(language, text);
   const now = new Date();
-  const locale = language === 'hu' ? 'hu-HU' : 'en-US';
+  const locale = language === 'hu' ? 'hu-HU' : language === 'ro' ? 'ro-RO' : 'en-US';
   const today = new Intl.DateTimeFormat(locale, {
     weekday: 'long',
     month: 'long',
@@ -235,6 +238,26 @@ export const MainApp = () => {
           growise
         </a>
         <div className="header-actions">
+          <div className="theme-toggle-group" role="group" aria-label={t('Appearance')}>
+            {([
+              { value: 'light', Icon: Sun, label: t('Light mode') },
+              { value: 'system', Icon: Monitor, label: t('System theme') },
+              { value: 'dark', Icon: Moon, label: t('Dark mode') },
+            ] as const).map(({ value, Icon, label }) => (
+              <button
+                key={value}
+                type="button"
+                className={`theme-toggle-btn ${user?.preferences.theme === value ? 'is-active' : ''}`}
+                aria-pressed={user?.preferences.theme === value}
+                aria-label={label}
+                title={label}
+                onClick={() => updatePreferences({ theme: value })}
+              >
+                <Icon size={15} />
+              </button>
+            ))}
+          </div>
+          <span className="header-divider" />
           <button className="header-link" type="button" onClick={() => setIsSettingsOpen(true)}>
             <Settings2 size={17} />
             <span>{t('Settings')}</span>
@@ -376,13 +399,14 @@ export const MainApp = () => {
         {isMenuOpen && visibleModules.map(({ module, index, offset }) => {
           const Icon = MODULE_ICONS[module.icon] ?? LayoutGrid;
           const distance = Math.abs(offset);
+          const isActive = !isDesktopLauncher && distance === 0;
           return (
             <button
-              className={`carousel-item ${distance === 0 ? 'is-active' : ''}`}
+              className={`carousel-item ${isActive ? 'is-active' : ''}`}
               key={`carousel-slot-${offset}`}
               type="button"
-              aria-current={distance === 0 ? 'true' : undefined}
-              aria-label={distance === 0 ? `${t('Open')} ${moduleName(language, module.key, module.name)}` : `${t('Select')} ${moduleName(language, module.key, module.name)}`}
+              aria-current={isActive ? 'true' : undefined}
+              aria-label={isDesktopLauncher || distance === 0 ? `${t('Open')} ${moduleName(language, module.key, module.name)}` : `${t('Select')} ${moduleName(language, module.key, module.name)}`}
               style={{
                 '--carousel-x': `${offset * 88}px`,
                 '--carousel-y': `${isDesktopLauncher ? (index - (modules.length - 1) / 2) * desktopModuleGap : offset * 88}px`,
@@ -400,7 +424,7 @@ export const MainApp = () => {
                 }
               }}
             >
-              <span className="carousel-item-icon"><Icon size={distance === 0 ? 25 : 20} strokeWidth={1.8} /></span>
+              <span className="carousel-item-icon"><Icon size={isDesktopLauncher ? 20 : distance === 0 ? 25 : 20} strokeWidth={1.8} /></span>
               <span className="carousel-item-label">{moduleName(language, module.key, module.name)}</span>
             </button>
           );
@@ -465,12 +489,37 @@ export const MainApp = () => {
                 <span>{t('Choose the language used throughout Growise.')}</span>
               </div>
               <div className="theme-options" role="group" aria-label={t('Language')}>
-                {([{ value: 'en', label: t('English') }, { value: 'hu', label: t('Hungarian') }] as const).map(({ value, label }) => (
+                {([
+                  { value: 'en', label: t('English') },
+                  { value: 'hu', label: t('Hungarian') },
+                  { value: 'ro', label: t('Romanian') },
+                ] as const).map(({ value, label }) => (
                   <button key={value} type="button" className={`theme-option ${language === value ? 'is-active' : ''}`} aria-pressed={language === value} onClick={() => updatePreferences({ language: value })}>
                     {label}
                   </button>
                 ))}
               </div>
+            </div>
+            <div className="appearance-setting">
+              <div className="appearance-copy">
+                <strong>{t('First day of week')}</strong>
+                <span>{t('Used for weekly habits and calendar planning.')}</span>
+              </div>
+              <label className="week-start-select">
+                <span className="sr-only">{t('First day of week')}</span>
+                <select
+                  value={user?.preferences.weekStartsOn ?? 1}
+                  onChange={(event) => updatePreferences({ weekStartsOn: Number(event.target.value) as User['preferences']['weekStartsOn'] })}
+                >
+                  <option value="1">{t('Monday')}</option>
+                  <option value="0">{t('Sunday')}</option>
+                  <option value="6">{t('Saturday')}</option>
+                </select>
+              </label>
+            </div>
+            <div className="settings-section-intro">
+              <strong>{t('Your modules')}</strong>
+              <span>{t('Choose which modules appear in your workspace.')}</span>
             </div>
             <div className="settings-module-list">
               {Object.values(MODULE_REGISTRY).sort((a, b) => a.order - b.order).map((module) => {

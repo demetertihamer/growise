@@ -49,7 +49,7 @@ export const AppRouter = () => {
       const isDark = preference === 'dark' || (preference === 'system' && media.matches);
       document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
       document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
-      document.documentElement.lang = user?.preferences.language === 'hu' ? 'hu' : 'en';
+      document.documentElement.lang = user?.preferences.language ?? 'en';
     };
 
     applyTheme();

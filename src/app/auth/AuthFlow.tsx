@@ -103,6 +103,7 @@ export const AuthFlow = () => {
               onboardingCompleted: false,
               theme: 'dark',
               language: selectedLanguage,
+              weekStartsOn: 1,
               createdAt: now,
               updatedAt: now,
             },
@@ -137,6 +138,7 @@ export const AuthFlow = () => {
             onboardingCompleted: false,
             theme: 'dark',
             language: selectedLanguage,
+            weekStartsOn: 1,
             createdAt: now,
             updatedAt: now,
           },
@@ -169,7 +171,7 @@ export const AuthFlow = () => {
             aria-expanded={isLanguageMenuOpen}
             onClick={() => setIsLanguageMenuOpen((open) => !open)}
           >
-            <span>{selectedLanguage === 'hu' ? t('Hungarian') : t('English')}</span>
+            <span>{selectedLanguage === 'hu' ? t('Hungarian') : selectedLanguage === 'ro' ? t('Romanian') : t('English')}</span>
             <ChevronDown size={16} aria-hidden="true" />
           </button>
           {isLanguageMenuOpen && (
@@ -177,6 +179,7 @@ export const AuthFlow = () => {
               {[
                 { value: 'en' as const, label: t('English') },
                 { value: 'hu' as const, label: t('Hungarian') },
+                { value: 'ro' as const, label: t('Romanian') },
               ].map((option) => (
                 <button
                   key={option.value}
@@ -192,9 +195,6 @@ export const AuthFlow = () => {
                   {option.label}
                 </button>
               ))}
-              <button className="is-disabled" type="button" role="option" aria-disabled="true" disabled>
-                {t('Romanian')} <span>({t('Coming soon')})</span>
-              </button>
             </div>
           )}
         </div>

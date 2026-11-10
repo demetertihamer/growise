@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CalendarDays,
+  ChevronDown,
+  ChevronUp,
   CircleCheck,
   ExternalLink,
   Link2,
@@ -12,15 +14,16 @@ import {
   Trash2,
   Pin,
   PinOff,
+  X,
 } from 'lucide-react';
-import type { FormEvent } from 'react';
+import type { FormEvent, UIEvent, WheelEvent } from 'react';
 import {
   EMPTY_FOCUS_TIMER,
   useWorkspaceStore,
   createEntity,
   getLocalDate,
 } from '@/infrastructure/workspace/useWorkspaceStore';
-import type { ModuleKey, User } from '@/shared/types';
+import type { HabitEntry, ModuleKey, User } from '@/shared/types';
 import { translate, type Language } from '@/shared/i18n';
 
 interface ModuleWorkspaceProps {
@@ -45,6 +48,26 @@ const dateTimeInputValue = (date: Date) => {
 };
 
 const newId = () => crypto.randomUUID();
+const MAX_HABIT_TIMES_PER_WEEK = 6;
+
+const getWeekStart = (date: Date, weekStartsOn: number) => {
+  const result = new Date(date);
+  const offset = (result.getDay() - weekStartsOn + 7) % 7;
+  result.setDate(result.getDate() - offset);
+  result.setHours(0, 0, 0, 0);
+  return result;
+};
+
+const getHabitWeekEntries = (habitId: string, entries: HabitEntry[], weekStartsOn: number, date: Date) => {
+  const weekStart = getWeekStart(date, weekStartsOn);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekEnd.getDate() + 7);
+  return entries.filter((entry) => {
+    if (entry.habitId !== habitId) return false;
+    const entryDate = new Date(`${entry.date}T00:00:00`);
+    return entry.completed && entryDate >= weekStart && entryDate < weekEnd;
+  });
+};
 
 export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps) => {
   const t = (text: string) => translate(language, text);
@@ -69,8 +92,14 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
   const [projectId, setProjectId] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(0);
-  const [frequency, setFrequency] = useState<'daily' | 'weekly'>('daily');
-  const [weeklyDay, setWeeklyDay] = useState(String(new Date().getDay()));
+  const [isAddingHabit, setIsAddingHabit] = useState(false);
+  const [habitRepeat, setHabitRepeat] = useState(0);
+  const [habitRepeatDay, setHabitRepeatDay] = useState<number | null>(null);
+  const habitRepeatScrollerRef = useRef<HTMLDivElement>(null);
+  const repeatScrollLockRef = useRef<number | null>(null);
+  const repeatWheelLockRef = useRef<number | null>(null);
+  const habitTableScrollRef = useRef<HTMLDivElement>(null);
+  const [draggedHabitId, setDraggedHabitId] = useState<string | null>(null);
   const [startAt, setStartAt] = useState(() => dateTimeInputValue(new Date()));
   const [endAt, setEndAt] = useState(() => dateTimeInputValue(new Date(Date.now() + 60 * 60_000)));
   const [eventError, setEventError] = useState('');
@@ -123,6 +152,17 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
     const interval = window.setInterval(updateClock, 1000);
     return () => window.clearInterval(interval);
   }, [running]);
+
+  useEffect(() => {
+    if (module !== 'habits') return;
+    const el = habitTableScrollRef.current;
+    if (!el) return;
+    // small delay so layout has finished painting all columns
+    const id = window.setTimeout(() => {
+      el.scrollLeft = el.scrollWidth;
+    }, 50);
+    return () => window.clearTimeout(id);
+  }, [module, data?.habits?.length, data?.habitEntries?.length]);
 
   switch (module) {
     case 'tasks': {
@@ -388,34 +428,310 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
       );
     }
     case 'habits': {
-      const habits = data?.habits ?? [];
+      const habits = (data?.habits ?? []).filter((habit) => !habit.archived);
       const entries = data?.habitEntries ?? [];
-      const completedToday = habits.filter((habit) => !habit.archived && entries.some((entry) => entry.habitId === habit.id && entry.date === today && entry.completed)).length;
+      const weekStartsOn = user.preferences.weekStartsOn ?? 1;
+      const todayDate = new Date(`${today}T12:00:00`);
+      let oldestDateStr = today;
+      habits.forEach((habit) => {
+        const d = getLocalDate(new Date(habit.createdAt));
+        if (d < oldestDateStr) oldestDateStr = d;
+      });
+      entries.forEach((entry) => {
+        if (entry.date < oldestDateStr) oldestDateStr = entry.date;
+      });
+
+      const oldestDate = new Date(`${oldestDateStr}T12:00:00`);
+      const diffDays = Math.max(0, Math.round((todayDate.getTime() - oldestDate.getTime()) / 86400000));
+      const totalDays = Math.max(7, diffDays + 1);
+
+      const habitDates = Array.from({ length: totalDays }, (_, index) => {
+        const habitDate = new Date(todayDate);
+        habitDate.setDate(habitDate.getDate() - (totalDays - 1 - index));
+        return getLocalDate(habitDate);
+      });
+      const orderedHabits = [...habits].sort((a, b) => {
+        if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
+        if (a.order !== undefined) return -1;
+        if (b.order !== undefined) return 1;
+        return a.createdAt.localeCompare(b.createdAt);
+      });
+      const completedToday = habits.filter((habit) => entries.some((entry) => entry.habitId === habit.id && entry.date === today && entry.completed)).length;
       const submit = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        add(userId, 'habits', createEntity({ title: title.trim(), schedule: { frequency, ...(frequency === 'weekly' ? { daysOfWeek: [Number(weeklyDay)] } : {}) }, archived: false }));
+        add(userId, 'habits', createEntity({
+          title: title.trim(),
+          schedule: {
+            frequency: habitRepeatDay !== null
+              ? 'weekly'
+              : habitRepeat === 0 ? 'daily' : habitRepeat === 1 ? 'weekly' : 'timesPerWeek',
+            ...(habitRepeatDay !== null
+              ? { daysOfWeek: [habitRepeatDay] }
+              : habitRepeat >= 2 ? { targetPerWeek: habitRepeat } : {}),
+          },
+          order: habits.length,
+          archived: false,
+        }));
         setTitle('');
+        setHabitRepeatDay(null);
+        setIsAddingHabit(false);
       };
-      const toggleToday = (habitId: string) => {
-        const existing = entries.find((entry) => entry.habitId === habitId && entry.date === today);
-        if (existing) update(userId, 'habitEntries', existing.id, { completed: !existing.completed, value: existing.completed ? 0 : 1 });
-        else add(userId, 'habitEntries', createEntity({ habitId, date: today, completed: true, value: 1 }));
+      const toggleHabitDate = (habit: (typeof habits)[number], habitDate: string) => {
+        const scheduledDays = habit.schedule.daysOfWeek;
+        if (scheduledDays?.length && !scheduledDays.includes(new Date(`${habitDate}T12:00:00`).getDay())) return;
+        const existing = entries.find((entry) => entry.habitId === habit.id && entry.date === habitDate);
+        if (existing) {
+          update(userId, 'habitEntries', existing.id, { completed: !existing.completed, value: existing.completed ? 0 : 1 });
+          return;
+        }
+        if (habit.schedule.frequency === 'weekly' || habit.schedule.frequency === 'timesPerWeek') {
+          const completedThisWeek = getHabitWeekEntries(habit.id, entries, weekStartsOn, new Date(`${habitDate}T12:00:00`)).length;
+          const limit = habit.schedule.frequency === 'weekly' ? 1 : (habit.schedule.targetPerWeek ?? 2);
+          if (completedThisWeek >= limit) {
+            window.alert(t(habit.schedule.frequency === 'weekly' ? 'This weekly habit is already complete.' : 'This habit has reached its weekly target.'));
+            return;
+          }
+        }
+        add(userId, 'habitEntries', createEntity({ habitId: habit.id, date: habitDate, completed: true, value: 1 }));
+      };
+      const reorderHabit = (habitId: string, targetIndex: number) => {
+        const next = orderedHabits.filter((habit) => habit.id !== habitId);
+        const moved = orderedHabits.find((habit) => habit.id === habitId);
+        if (!moved) return;
+        next.splice(targetIndex, 0, moved);
+        next.forEach((habit, index) => update(userId, 'habits', habit.id, { order: index }));
+      };
+      const handleHabitRepeatScroll = (event: UIEvent<HTMLDivElement>) => {
+        if (repeatScrollLockRef.current !== null || repeatWheelLockRef.current !== null) return;
+        const scroller = event.currentTarget;
+        const option = Math.max(0, Math.min(
+          MAX_HABIT_TIMES_PER_WEEK + 7,
+          Math.round(scroller.scrollTop / 32),
+        ));
+        if (option <= MAX_HABIT_TIMES_PER_WEEK) {
+          setHabitRepeat(option);
+          setHabitRepeatDay(null);
+        } else {
+          setHabitRepeatDay(option - (MAX_HABIT_TIMES_PER_WEEK + 1));
+        }
+      };
+      const selectHabitRepeat = (value: number) => {
+        if (repeatScrollLockRef.current !== null) window.clearTimeout(repeatScrollLockRef.current);
+        setHabitRepeat(value);
+        setHabitRepeatDay(null);
+        const option = habitRepeatScrollerRef.current?.querySelector<HTMLElement>(`[data-repeat-option="${value}"]`);
+        if (option) {
+          const scroller = habitRepeatScrollerRef.current;
+          habitRepeatScrollerRef.current?.scrollTo({
+            top: Math.max(0, option.offsetTop - ((scroller?.clientHeight ?? 108) - option.offsetHeight) / 2),
+            behavior: 'smooth',
+          });
+        }
+        repeatScrollLockRef.current = window.setTimeout(() => {
+          repeatScrollLockRef.current = null;
+        }, 350);
+      };
+      const selectHabitRepeatDay = (day: number) => {
+        if (repeatScrollLockRef.current !== null) window.clearTimeout(repeatScrollLockRef.current);
+        setHabitRepeatDay(day);
+        const option = habitRepeatScrollerRef.current?.querySelector<HTMLElement>(`[data-repeat-option="day-${day}"]`);
+        if (option) {
+          const scroller = habitRepeatScrollerRef.current;
+          habitRepeatScrollerRef.current?.scrollTo({
+            top: Math.max(0, option.offsetTop - ((scroller?.clientHeight ?? 108) - option.offsetHeight) / 2),
+            behavior: 'smooth',
+          });
+        }
+        repeatScrollLockRef.current = window.setTimeout(() => {
+          repeatScrollLockRef.current = null;
+        }, 350);
+      };
+      const selectedRepeatOption = habitRepeatDay === null
+        ? habitRepeat
+        : MAX_HABIT_TIMES_PER_WEEK + 1 + habitRepeatDay;
+      const selectHabitRepeatOption = (option: number) => {
+        if (option <= MAX_HABIT_TIMES_PER_WEEK) selectHabitRepeat(option);
+        else selectHabitRepeatDay(option - (MAX_HABIT_TIMES_PER_WEEK + 1));
+      };
+      const handleHabitRepeatWheel = (event: WheelEvent<HTMLDivElement>) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.deltaY === 0 || repeatWheelLockRef.current !== null) return;
+        repeatWheelLockRef.current = window.setTimeout(() => {
+          repeatWheelLockRef.current = null;
+        }, 500);
+        const selectedOption = habitRepeatDay === null
+          ? habitRepeat
+          : MAX_HABIT_TIMES_PER_WEEK + 1 + habitRepeatDay;
+        const nextOption = Math.max(
+          0,
+          Math.min(MAX_HABIT_TIMES_PER_WEEK + 7, selectedOption + (event.deltaY > 0 ? 1 : -1)),
+        );
+        if (nextOption <= MAX_HABIT_TIMES_PER_WEEK) selectHabitRepeat(nextOption);
+        else selectHabitRepeatDay(nextOption - (MAX_HABIT_TIMES_PER_WEEK + 1));
       };
       return (
         <div className="module-tools">
-          <div className="module-stat"><strong>{completedToday} / {habits.filter((habit) => !habit.archived).length}</strong><span>habits checked off today</span></div>
-          <form className="module-form module-form-grid" onSubmit={submit}>
-            <label className="module-field module-field-wide"><span>Habit</span><input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Take a short walk" required maxLength={100} /></label>
-            <label className="module-field"><span>Repeat</span><select value={frequency} onChange={(event) => setFrequency(event.target.value as typeof frequency)}><option value="daily">Daily</option><option value="weekly">Weekly</option></select></label>
-            {frequency === 'weekly' && <label className="module-field"><span>Weekly day</span><select value={weeklyDay} onChange={(event) => setWeeklyDay(event.target.value)}>{['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((day, index) => <option key={day} value={index}>{day}</option>)}</select></label>}
-            <button className="module-primary" type="submit"><Plus size={16} /> Add habit</button>
-          </form>
-          <div className="module-list">
-            {habits.length === 0 ? <EmptyState text="Start with one small habit you want to make easier to keep." /> : habits.filter((habit) => !habit.archived && (habit.schedule.frequency !== 'weekly' || (habit.schedule.daysOfWeek ?? []).includes(new Date().getDay()))).map((habit) => {
-              const done = entries.some((entry) => entry.habitId === habit.id && entry.date === today && entry.completed);
-              return <article className={`module-row ${done ? 'is-complete' : ''}`} key={habit.id}><button className="module-check" type="button" aria-label={done ? 'Undo today’s check-in' : 'Check off today'} onClick={() => toggleToday(habit.id)}>{done && <Check size={14} />}</button><div className="module-row-copy"><strong>{habit.title}</strong><span>{habit.schedule.frequency} · {done ? 'Done today' : 'Not checked today'}</span></div><button className="module-delete" type="button" aria-label={`Delete ${habit.title}`} onClick={() => { entries.filter((entry) => entry.habitId === habit.id).forEach((entry) => remove(userId, 'habitEntries', entry.id)); remove(userId, 'habits', habit.id); }}><Trash2 size={16} /></button></article>;
-            })}
+          <div className="habit-toolbar">
+            <div className="module-stat"><strong>{completedToday} / {habits.length}</strong><span>{t('habits checked off today')}</span></div>
+            <button
+              className={isAddingHabit ? 'module-secondary' : 'module-primary'}
+              type="button"
+              onClick={() => {
+                setIsAddingHabit((open) => !open);
+                if (isAddingHabit) setTitle('');
+                if (isAddingHabit) setHabitRepeatDay(null);
+              }}
+              aria-expanded={isAddingHabit}
+            >
+              {isAddingHabit ? <X size={16} /> : <Plus size={16} />}
+              {isAddingHabit ? t('Cancel') : t('Add habit')}
+            </button>
           </div>
+          {isAddingHabit && (
+            <form className="module-form module-form-grid" onSubmit={submit}>
+              <label className="module-field module-field-wide"><span>{t('Habit')}</span><input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('e.g. Take a short walk')} required maxLength={100} autoFocus /></label>
+              <div className="module-field module-field-wide habit-repeat-setting">
+                <span>{t('Repeat')}</span>
+                <div className="habit-repeat-picker" role="group" aria-label={t('Repeat')}>
+                  <div className="habit-repeat-scroller" ref={habitRepeatScrollerRef} onScroll={handleHabitRepeatScroll} onWheel={handleHabitRepeatWheel}>
+                    <span className="habit-repeat-spacer" aria-hidden="true" />
+                    {Array.from({ length: MAX_HABIT_TIMES_PER_WEEK + 1 }, (_, option) => (
+                      <button
+                        className={`repeat-option ${habitRepeat === option ? 'is-selected' : ''} ${Math.abs(habitRepeat - option) === 1 ? 'is-neighbor' : ''}`}
+                        type="button"
+                        aria-pressed={habitRepeat === option}
+                        data-repeat-option={option}
+                        data-repeat-selected={habitRepeat === option}
+                        key={option}
+                        onClick={() => selectHabitRepeat(option)}
+                      >
+                        {option === 0 ? t('Daily') : option === 1 ? t('Weekly') : t(`${option} times a week`)}
+                      </button>
+                    ))}
+                    {[
+                      ['Monday', 1],
+                      ['Tuesday', 2],
+                      ['Wednesday', 3],
+                      ['Thursday', 4],
+                      ['Friday', 5],
+                      ['Saturday', 6],
+                      ['Sunday', 0],
+                    ].map(([day, dayIndex]) => (
+                      <button
+                        className={`repeat-option ${habitRepeatDay === dayIndex ? 'is-selected' : ''} ${habitRepeatDay !== null && Math.abs(habitRepeatDay - Number(dayIndex)) === 1 ? 'is-neighbor' : ''}`}
+                        type="button"
+                        aria-pressed={habitRepeatDay === dayIndex}
+                        data-repeat-option={`day-${dayIndex}`}
+                        data-repeat-selected={habitRepeatDay === dayIndex}
+                        key={day}
+                        onClick={() => selectHabitRepeatDay(Number(dayIndex))}
+                      >
+                        {t(`Every ${day}`)}
+                      </button>
+                    ))}
+                    <span className="habit-repeat-spacer" aria-hidden="true" />
+                  </div>
+                  <div className="habit-repeat-arrows">
+                    <button
+                      className="habit-repeat-arrow"
+                      type="button"
+                      aria-label={t('Previous repeat frequency')}
+                      disabled={selectedRepeatOption === 0}
+                      onClick={() => selectHabitRepeatOption(selectedRepeatOption - 1)}
+                    >
+                      <ChevronUp size={16} />
+                    </button>
+                    <button
+                      className="habit-repeat-arrow"
+                      type="button"
+                      aria-label={t('Next repeat frequency')}
+                      disabled={selectedRepeatOption === MAX_HABIT_TIMES_PER_WEEK + 7}
+                      onClick={() => selectHabitRepeatOption(selectedRepeatOption + 1)}
+                    >
+                      <ChevronDown size={16} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="module-form-actions module-field-wide">
+                <button className="module-primary" type="submit"><Plus size={16} /> {t('Add habit')}</button>
+              </div>
+            </form>
+          )}
+          {habits.length === 0 ? <EmptyState text={t('Start with one small habit you want to make easier to keep.')} /> : (
+            <div
+              className="habit-table-scroll"
+              ref={habitTableScrollRef}
+              tabIndex={0}
+              aria-label={t('Habit history')}
+            >
+              <table className="habit-table">
+                <thead>
+                  <tr>
+                    <th>{t('Habit')}</th>
+                    {habitDates.map((habitDate) => {
+                      const d = new Date(`${habitDate}T12:00:00`);
+                      const isToday = habitDate === today;
+                      const dayName = t(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()]).slice(0, 3);
+                      return (
+                        <th className={isToday ? 'is-today' : ''} key={habitDate}>
+                          <span>{dayName}</span>
+                          <strong>{isToday ? `${t('Today')} · ${d.getDate()}` : d.getDate()}</strong>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {orderedHabits.map((habit, index) => (
+                    <tr
+                      key={habit.id}
+                      draggable
+                      onDragStart={() => setDraggedHabitId(habit.id)}
+                      onDragEnd={() => setDraggedHabitId(null)}
+                      onDragOver={(event) => event.preventDefault()}
+                      onDrop={() => {
+                        if (draggedHabitId && draggedHabitId !== habit.id) reorderHabit(draggedHabitId, index);
+                        setDraggedHabitId(null);
+                      }}
+                      className={draggedHabitId === habit.id ? 'is-dragging' : ''}
+                    >
+                      <th scope="row">
+                        <span className="habit-drag-handle" aria-hidden="true">⋮⋮</span>
+                        <span className="habit-name">{habit.title}</span>
+                        <small>{habit.schedule.daysOfWeek?.length === 1
+                          ? t(`Every ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][habit.schedule.daysOfWeek[0]]}`)
+                          : habit.schedule.frequency === 'timesPerWeek'
+                            ? `${habit.schedule.targetPerWeek ?? 2}× / ${t('week')}`
+                            : habit.schedule.frequency === 'weekly' ? t('Once per week') : t('Daily')}</small>
+                        <button className="habit-row-delete" type="button" aria-label={`${t('Delete')} ${habit.title}`} onClick={() => { entries.filter((entry) => entry.habitId === habit.id).forEach((entry) => remove(userId, 'habitEntries', entry.id)); remove(userId, 'habits', habit.id); }}><Trash2 size={14} /></button>
+                      </th>
+                      {habitDates.map((habitDate) => {
+                        const done = entries.some((entry) => entry.habitId === habit.id && entry.date === habitDate && entry.completed);
+                        const scheduledDays = habit.schedule.daysOfWeek;
+                        const isScheduled = !scheduledDays?.length || scheduledDays.includes(new Date(`${habitDate}T12:00:00`).getDay());
+                        return (
+                          <td className={`${habitDate === today ? 'is-today ' : ''}${!isScheduled ? 'is-unavailable' : ''}`} key={habitDate}>
+                            <button
+                              className={`habit-check ${done ? 'is-checked' : ''}`}
+                              type="button"
+                              disabled={!isScheduled}
+                              aria-label={`${habit.title} ${habitDate}`}
+                              aria-pressed={done}
+                              onClick={() => toggleHabitDate(habit, habitDate)}
+                            >
+                              {done && <Check size={17} strokeWidth={2.5} />}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       );
     }

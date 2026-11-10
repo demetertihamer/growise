@@ -101,10 +101,12 @@ export interface Habit extends Entity {
   title: string;
   description?: string;
   schedule: {
-    frequency: "daily" | "weekly";
+    frequency: "daily" | "weekly" | "timesPerWeek";
     daysOfWeek?: number[];
+    targetPerWeek?: number;
   };
   targetPerDay?: number;
+  order?: number;
   archived: boolean;
 }
 
@@ -236,7 +238,8 @@ export interface UserPreferences extends Entity {
   enabledModules: ModuleKey[];
   onboardingCompleted: boolean;
   theme: "light" | "dark" | "system";
-  language: "en" | "hu";
+  language: "en" | "hu" | "ro";
+  weekStartsOn: 0 | 1 | 2 | 3 | 4 | 5 | 6;
 }
 
 export interface User extends Entity {
