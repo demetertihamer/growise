@@ -16,7 +16,7 @@ import {
   PinOff,
   X,
 } from 'lucide-react';
-import type { FormEvent, UIEvent, WheelEvent } from 'react';
+import type { FormEvent, UIEvent } from 'react';
 import {
   EMPTY_FOCUS_TIMER,
   useWorkspaceStore,
@@ -100,13 +100,18 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
   const [goalId, setGoalId] = useState('');
   const [projectId, setProjectId] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [isNoteEditorOpen, setIsNoteEditorOpen] = useState(false);
+  const [noteSort, setNoteSort] = useState<'manual' | 'created-newest' | 'created-oldest' | 'modified-newest' | 'modified-oldest'>('manual');
+  const [isChoosingLinkedNote, setIsChoosingLinkedNote] = useState(false);
+  const noteEditorRef = useRef<HTMLTextAreaElement>(null);
   const [clockNow, setClockNow] = useState(0);
   const [isAddingHabit, setIsAddingHabit] = useState(false);
   const [habitRepeat, setHabitRepeat] = useState(0);
   const [habitRepeatDay, setHabitRepeatDay] = useState<number | null>(null);
   const habitRepeatScrollerRef = useRef<HTMLDivElement>(null);
-  const repeatScrollLockRef = useRef<number | null>(null);
   const repeatWheelLockRef = useRef<number | null>(null);
+  const repeatWheelModeRef = useRef<'continuous' | 'discrete' | null>(null);
+  const lastDiscreteWheelAtRef = useRef(0);
   const habitTableScrollRef = useRef<HTMLDivElement>(null);
   const [draggedHabitId, setDraggedHabitId] = useState<string | null>(null);
   const [startAt, setStartAt] = useState(() => dateTimeInputValue(new Date()));
@@ -161,6 +166,61 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
     const interval = window.setInterval(updateClock, 1000);
     return () => window.clearInterval(interval);
   }, [running]);
+
+  useEffect(() => {
+    const scroller = habitRepeatScrollerRef.current;
+    if (module !== 'habits' || !isAddingHabit || !scroller) return;
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.deltaY === 0) return;
+      const isNewGesture = repeatWheelModeRef.current === null;
+      if (isNewGesture) {
+        repeatWheelModeRef.current = event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL
+          || Math.abs(event.deltaY) >= 80
+          ? 'discrete'
+          : 'continuous';
+      }
+      if (repeatWheelLockRef.current !== null) window.clearTimeout(repeatWheelLockRef.current);
+      repeatWheelLockRef.current = window.setTimeout(() => {
+        repeatWheelLockRef.current = null;
+        repeatWheelModeRef.current = null;
+        lastDiscreteWheelAtRef.current = 0;
+      }, repeatWheelModeRef.current === 'continuous' ? 350 : 600);
+      if (repeatWheelModeRef.current === 'continuous' && !isNewGesture) return;
+      const now = performance.now();
+      if (repeatWheelModeRef.current === 'discrete' && !isNewGesture) {
+        if (now - lastDiscreteWheelAtRef.current < 75) return;
+      }
+      if (repeatWheelModeRef.current === 'discrete') {
+        lastDiscreteWheelAtRef.current = now;
+      }
+      const options = Array.from(scroller.querySelectorAll<HTMLButtonElement>('[data-repeat-option]'));
+      const scrollerCenter = scroller.getBoundingClientRect().top + scroller.clientHeight / 2;
+      const selectedIndex = options.reduce<{ index: number; distance: number }>((closest, option, index) => {
+        const rect = option.getBoundingClientRect();
+        const distance = Math.abs(rect.top + rect.height / 2 - scrollerCenter);
+        return distance < closest.distance ? { index, distance } : closest;
+      }, { index: -1, distance: Number.POSITIVE_INFINITY }).index;
+      const nextIndex = Math.max(0, Math.min(options.length - 1, selectedIndex + (event.deltaY > 0 ? 1 : -1)));
+      const option = options[nextIndex];
+      if (!option || nextIndex === selectedIndex) return;
+      const value = option.dataset.repeatOption;
+      if (value?.startsWith('day-')) {
+        setHabitRepeatDay(Number(value.slice(4)));
+      } else if (value !== undefined) {
+        setHabitRepeat(Number(value));
+        setHabitRepeatDay(null);
+      }
+      const scrollerRect = scroller.getBoundingClientRect();
+      const optionRect = option.getBoundingClientRect();
+      const centerOffset = optionRect.top + optionRect.height / 2
+        - (scrollerRect.top + scroller.clientTop + scroller.clientHeight / 2);
+      scroller.scrollTo({ top: scroller.scrollTop + centerOffset, behavior: 'smooth' });
+    };
+    scroller.addEventListener('wheel', handleWheel, { passive: false });
+    return () => scroller.removeEventListener('wheel', handleWheel);
+  }, [isAddingHabit, module, setHabitRepeat, setHabitRepeatDay]);
 
   useEffect(() => {
     if (module !== 'habits') return;
@@ -302,19 +362,45 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
     }
     case 'notes': {
       const notes = data?.notes ?? [];
+      const orderedNotes = [...notes].sort((a, b) => {
+        if (noteSort === 'manual') return (a.order ?? 0) - (b.order ?? 0);
+        const timestamp = noteSort.startsWith('created-')
+          ? (value: typeof a) => Date.parse(value.createdAt)
+          : (value: typeof a) => Date.parse(value.updatedAt);
+        const direction = noteSort.endsWith('oldest') ? 1 : -1;
+        return direction * (timestamp(a) - timestamp(b)) || (a.order ?? 0) - (b.order ?? 0);
+      });
+      const linkableNotes = orderedNotes.filter((note) => note.id !== editingId);
       const projects = data?.projects ?? [];
 
       const reset = () => {
         setEditingId(null);
+        setIsNoteEditorOpen(false);
+        setIsChoosingLinkedNote(false);
         setTitle('');
         setMarkdown('');
         setProjectId('');
       };
       const edit = (note: (typeof notes)[number]) => {
         setEditingId(note.id);
+        setIsNoteEditorOpen(true);
+        setIsChoosingLinkedNote(false);
         setTitle(note.title);
         setMarkdown(note.markdown);
         setProjectId(note.projectId ?? '');
+      };
+      const insertNoteLink = (linkedNote: (typeof notes)[number]) => {
+        const editor = noteEditorRef.current;
+        const start = editor?.selectionStart ?? markdown.length;
+        const end = editor?.selectionEnd ?? start;
+        const escapedTitle = linkedNote.title.replace(/([\\[\]])/g, '\\$1');
+        const link = `[${escapedTitle}](note:${linkedNote.id})`;
+        setMarkdown(`${markdown.slice(0, start)}${link}${markdown.slice(end)}`);
+        setIsChoosingLinkedNote(false);
+        window.requestAnimationFrame(() => {
+          editor?.focus();
+          editor?.setSelectionRange(start + link.length, start + link.length);
+        });
       };
       const submit = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -325,32 +411,96 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
         }
         reset();
       };
+      const deleteEditingNote = () => {
+        if (!editingId) return;
+        remove(userId, 'notes', editingId);
+        reset();
+      };
       return (
         <div className="module-tools">
-          <form className="module-form" onSubmit={submit}>
-            <label className="module-field"><span>{t('Title')}</span><input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give this note a name" required maxLength={120} /></label>
-            {projects.some((project) => project.status === 'active') && <label className="module-field"><span>Connected project (optional)</span><select value={projectId} onChange={(event) => setProjectId(event.target.value)}><option value="">No connected project</option>{projects.filter((project) => project.status === 'active').map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}</select></label>}
-            <label className="module-field"><span>{t('Your note')}</span><textarea value={markdown} onChange={(event) => setMarkdown(event.target.value)} placeholder="Capture an idea, plan, or reminder..." rows={5} required /></label>
-            <div className="module-form-actions"><button className="module-primary" type="submit"><Save size={16} /> {editingId ? 'Save changes' : 'Save note'}</button>{editingId && <button className="module-secondary" type="button" onClick={reset}>Cancel</button>}</div>
-          </form>
-          <div className="module-list">
-            {notes.length === 0 ? <EmptyState text="Your saved ideas will appear here." /> : [...notes].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((note, index, ordered) => (
-              <article className="module-row module-row-top" key={note.id} draggable onDragStart={() => setDraggedNoteId(note.id)} onDragOver={(event) => event.preventDefault()} onDrop={() => {
-                if (!draggedNoteId || draggedNoteId === note.id) return;
-                const from = ordered.findIndex((item) => item.id === draggedNoteId);
-                const reordered = [...ordered];
-                const [moved] = reordered.splice(from, 1);
-                reordered.splice(index, 0, moved);
-                reordered.forEach((item, itemIndex) => update(userId, 'notes', item.id, { order: itemIndex }));
-                setDraggedNoteId(null);
-              }}>
-                <button className="module-row-content-button" type="button" onClick={() => edit(note)}><strong>{note.title}</strong><span>{note.markdown}</span><small>{note.projectId ? `Project · ${projects.find((project) => project.id === note.projectId)?.title ?? 'Project'} · ` : ''}{new Date(note.updatedAt).toLocaleDateString()}</small></button>
-                <button className="module-secondary" type="button" onClick={() => { const other = ordered[index - 1]; if (other) { update(userId, 'notes', note.id, { order: index - 1 }); update(userId, 'notes', other.id, { order: index }); } }}>↑</button>
-                <button className="module-secondary" type="button" onClick={() => { const other = ordered[index + 1]; if (other) { update(userId, 'notes', note.id, { order: index + 1 }); update(userId, 'notes', other.id, { order: index }); } }}>↓</button>
-                <button className="module-delete" type="button" aria-label={`Delete ${note.title}`} onClick={() => { remove(userId, 'notes', note.id); if (editingId === note.id) reset(); }}><Trash2 size={16} /></button>
-              </article>
-            ))}
-          </div>
+          {isNoteEditorOpen ? (
+            <section className="note-editor-page">
+              <header className="note-editor-header">
+                <button className="module-secondary" type="button" onClick={reset}>← All notes</button>
+                <h3 className="module-form-heading">{editingId ? 'Edit note' : 'Add note'}</h3>
+                {editingId && <button className="module-secondary" type="button" onClick={deleteEditingNote}>Delete note</button>}
+              </header>
+              <form className="module-form" onSubmit={submit}>
+                <label className="module-field"><span>{t('Title')}</span><input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give this note a name" required maxLength={120} /></label>
+                {projects.some((project) => project.status === 'active') && <label className="module-field"><span>Connected project (optional)</span><select value={projectId} onChange={(event) => setProjectId(event.target.value)}><option value="">No connected project</option>{projects.filter((project) => project.status === 'active').map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}</select></label>}
+                <div className="module-field">
+                  <span>{t('Your note')}</span>
+                  <textarea ref={noteEditorRef} value={markdown} onChange={(event) => setMarkdown(event.target.value)} placeholder="Capture an idea, plan, or reminder..." rows={12} required />
+                  <div className="note-link-actions">
+                    <button
+                      className="module-secondary"
+                      type="button"
+                      aria-expanded={isChoosingLinkedNote}
+                      disabled={linkableNotes.length === 0}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => setIsChoosingLinkedNote((open) => !open)}
+                    >
+                      <Link2 size={16} /> Connect note
+                    </button>
+                    {isChoosingLinkedNote && (
+                      <div className="note-link-list" aria-label="Choose a note to connect">
+                        {linkableNotes.map((linkedNote) => (
+                          <button
+                            className="note-link-option"
+                            type="button"
+                            key={linkedNote.id}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => insertNoteLink(linkedNote)}
+                          >
+                            {linkedNote.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="module-form-actions"><button className="module-primary" type="submit"><Save size={16} /> {editingId ? 'Save changes' : 'Save note'}</button></div>
+              </form>
+            </section>
+          ) : (
+            <>
+              <div className="note-list-toolbar">
+                <button className="module-primary" type="button" onClick={() => { reset(); setIsNoteEditorOpen(true); }}><Plus size={16} /> Add note</button>
+                {notes.length > 1 && (
+                  <label className="module-field note-sort-control">
+                    <span>Sort notes</span>
+                    <select value={noteSort} onChange={(event) => setNoteSort(event.target.value as typeof noteSort)}>
+                      <option value="manual">Custom order</option>
+                      <option value="created-newest">Created: newest first</option>
+                      <option value="created-oldest">Created: oldest first</option>
+                      <option value="modified-newest">Last modified: newest first</option>
+                      <option value="modified-oldest">Last modified: oldest first</option>
+                    </select>
+                  </label>
+                )}
+              </div>
+              <div className="module-list">
+                {notes.length === 0 ? <EmptyState text="Your saved ideas will appear here." /> : orderedNotes.map((note, index, ordered) => (
+                  <article className="module-row module-row-top" key={note.id} draggable={noteSort === 'manual'} onDragStart={() => setDraggedNoteId(note.id)} onDragOver={(event) => event.preventDefault()} onDrop={() => {
+                    if (!draggedNoteId || draggedNoteId === note.id) return;
+                    const from = ordered.findIndex((item) => item.id === draggedNoteId);
+                    const reordered = [...ordered];
+                    const [moved] = reordered.splice(from, 1);
+                    reordered.splice(index, 0, moved);
+                    reordered.forEach((item, itemIndex) => update(userId, 'notes', item.id, { order: itemIndex }));
+                    setDraggedNoteId(null);
+                  }}>
+                    <button className="module-row-content-button" type="button" onClick={() => edit(note)}><strong>{note.title}</strong></button>
+                    {noteSort === 'manual' && <>
+                      <button className="module-secondary" type="button" onClick={() => { const other = ordered[index - 1]; if (other) { update(userId, 'notes', note.id, { order: index - 1 }); update(userId, 'notes', other.id, { order: index }); } }}>↑</button>
+                      <button className="module-secondary" type="button" onClick={() => { const other = ordered[index + 1]; if (other) { update(userId, 'notes', note.id, { order: index + 1 }); update(userId, 'notes', other.id, { order: index }); } }}>↓</button>
+                    </>}
+                    <button className="module-delete" type="button" aria-label={`Delete ${note.title}`} onClick={() => { remove(userId, 'notes', note.id); if (editingId === note.id) reset(); }}><Trash2 size={16} /></button>
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       );
     }
@@ -511,50 +661,45 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
         next.forEach((habit, index) => update(userId, 'habits', habit.id, { order: index }));
       };
       const handleHabitRepeatScroll = (event: UIEvent<HTMLDivElement>) => {
-        if (repeatScrollLockRef.current !== null || repeatWheelLockRef.current !== null) return;
         const scroller = event.currentTarget;
-        const option = Math.max(0, Math.min(
-          MAX_HABIT_TIMES_PER_WEEK + 7,
-          Math.round(scroller.scrollTop / 32),
-        ));
-        if (option <= MAX_HABIT_TIMES_PER_WEEK) {
-          setHabitRepeat(option);
-          setHabitRepeatDay(null);
+        const scrollerCenter = scroller.getBoundingClientRect().top + scroller.clientHeight / 2;
+        const selectedOption = Array.from(scroller.querySelectorAll<HTMLButtonElement>('[data-repeat-option]'))
+          .reduce<{ element: HTMLButtonElement | null; distance: number }>((closest, option) => {
+            const rect = option.getBoundingClientRect();
+            const distance = Math.abs(rect.top + rect.height / 2 - scrollerCenter);
+            return distance < closest.distance ? { element: option, distance } : closest;
+          }, { element: null, distance: Number.POSITIVE_INFINITY }).element;
+        const value = selectedOption?.dataset.repeatOption;
+        if (!value) return;
+        if (value.startsWith('day-')) {
+          setHabitRepeatDay(Number(value.slice(4)));
         } else {
-          const dayOption = HABIT_REPEAT_DAY_OPTIONS[option - (MAX_HABIT_TIMES_PER_WEEK + 1)];
-          if (dayOption) setHabitRepeatDay(dayOption[1]);
+          setHabitRepeat(Number(value));
+          setHabitRepeatDay(null);
         }
       };
+      const scrollHabitRepeatOptionIntoView = (option: HTMLElement | null) => {
+        const scroller = habitRepeatScrollerRef.current;
+        if (!scroller || !option) return;
+        const scrollerRect = scroller.getBoundingClientRect();
+        const optionRect = option.getBoundingClientRect();
+        const centerOffset = optionRect.top + optionRect.height / 2
+          - (scrollerRect.top + scroller.clientTop + scroller.clientHeight / 2);
+        scroller.scrollTo({
+          top: scroller.scrollTop + centerOffset,
+          behavior: 'smooth',
+        });
+      };
       const selectHabitRepeat = (value: number) => {
-        if (repeatScrollLockRef.current !== null) window.clearTimeout(repeatScrollLockRef.current);
         setHabitRepeat(value);
         setHabitRepeatDay(null);
         const option = habitRepeatScrollerRef.current?.querySelector<HTMLElement>(`[data-repeat-option="${value}"]`);
-        if (option) {
-          const scroller = habitRepeatScrollerRef.current;
-          habitRepeatScrollerRef.current?.scrollTo({
-            top: Math.max(0, option.offsetTop - ((scroller?.clientHeight ?? 108) - option.offsetHeight) / 2),
-            behavior: 'smooth',
-          });
-        }
-        repeatScrollLockRef.current = window.setTimeout(() => {
-          repeatScrollLockRef.current = null;
-        }, 350);
+        scrollHabitRepeatOptionIntoView(option ?? null);
       };
       const selectHabitRepeatDay = (day: number) => {
-        if (repeatScrollLockRef.current !== null) window.clearTimeout(repeatScrollLockRef.current);
         setHabitRepeatDay(day);
         const option = habitRepeatScrollerRef.current?.querySelector<HTMLElement>(`[data-repeat-option="day-${day}"]`);
-        if (option) {
-          const scroller = habitRepeatScrollerRef.current;
-          habitRepeatScrollerRef.current?.scrollTo({
-            top: Math.max(0, option.offsetTop - ((scroller?.clientHeight ?? 108) - option.offsetHeight) / 2),
-            behavior: 'smooth',
-          });
-        }
-        repeatScrollLockRef.current = window.setTimeout(() => {
-          repeatScrollLockRef.current = null;
-        }, 350);
+        scrollHabitRepeatOptionIntoView(option ?? null);
       };
       const selectedRepeatOption = habitRepeatDay === null
         ? habitRepeat
@@ -563,26 +708,6 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
         if (option <= MAX_HABIT_TIMES_PER_WEEK) selectHabitRepeat(option);
         else {
           const dayOption = HABIT_REPEAT_DAY_OPTIONS[option - (MAX_HABIT_TIMES_PER_WEEK + 1)];
-          if (dayOption) selectHabitRepeatDay(dayOption[1]);
-        }
-      };
-      const handleHabitRepeatWheel = (event: WheelEvent<HTMLDivElement>) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.deltaY === 0 || repeatWheelLockRef.current !== null) return;
-        repeatWheelLockRef.current = window.setTimeout(() => {
-          repeatWheelLockRef.current = null;
-        }, 500);
-        const selectedOption = habitRepeatDay === null
-          ? habitRepeat
-          : MAX_HABIT_TIMES_PER_WEEK + 1 + habitRepeatDay;
-        const nextOption = Math.max(
-          0,
-          Math.min(MAX_HABIT_TIMES_PER_WEEK + 7, selectedOption + (event.deltaY > 0 ? 1 : -1)),
-        );
-        if (nextOption <= MAX_HABIT_TIMES_PER_WEEK) selectHabitRepeat(nextOption);
-        else {
-          const dayOption = HABIT_REPEAT_DAY_OPTIONS[nextOption - (MAX_HABIT_TIMES_PER_WEEK + 1)];
           if (dayOption) selectHabitRepeatDay(dayOption[1]);
         }
       };
@@ -610,15 +735,15 @@ export const ModuleWorkspace = ({ module, user, language }: ModuleWorkspaceProps
               <div className="module-field module-field-wide habit-repeat-setting">
                 <span>{t('Repeat')}</span>
                 <div className="habit-repeat-picker" role="group" aria-label={t('Repeat')}>
-                  <div className="habit-repeat-scroller" ref={habitRepeatScrollerRef} onScroll={handleHabitRepeatScroll} onWheel={handleHabitRepeatWheel}>
+                  <div className="habit-repeat-scroller" ref={habitRepeatScrollerRef} onScroll={handleHabitRepeatScroll}>
                     <span className="habit-repeat-spacer" aria-hidden="true" />
                     {Array.from({ length: MAX_HABIT_TIMES_PER_WEEK + 1 }, (_, option) => (
                       <button
-                        className={`repeat-option ${habitRepeat === option ? 'is-selected' : ''} ${Math.abs(habitRepeat - option) === 1 ? 'is-neighbor' : ''}`}
+                        className={`repeat-option ${habitRepeatDay === null && habitRepeat === option ? 'is-selected' : ''} ${habitRepeatDay === null && Math.abs(habitRepeat - option) === 1 ? 'is-neighbor' : ''}`}
                         type="button"
-                        aria-pressed={habitRepeat === option}
+                        aria-pressed={habitRepeatDay === null && habitRepeat === option}
                         data-repeat-option={option}
-                        data-repeat-selected={habitRepeat === option}
+                        data-repeat-selected={habitRepeatDay === null && habitRepeat === option}
                         key={option}
                         onClick={() => selectHabitRepeat(option)}
                       >
